@@ -1,6 +1,6 @@
 ---
 name: a2q
-description: 用本机 a2q 查询美股资格、排名、行情（含区间）、期权、财报、新闻、卡片、持仓与交易；a2q 查不到时怎么读数据湖，并在「缺口登记」记一笔留待开发。查数、分析候选、复盘交易时使用；不用于下单。
+description: 用本机 a2q 查询美股资格、排名、行情（含区间）、期权、财报、新闻、卡片、持仓与交易、币安美股合约开单/雷达、盘中一屏盯盘（--tape）及条件/因子回测（--study）；a2q 查不到时怎么读数据湖，并在「缺口登记」记一笔留待开发。查数、分析候选、盘中盯盘、复盘交易时使用；不用于下单。
 ---
 
 # a2q 只读查询
@@ -8,7 +8,7 @@ description: 用本机 a2q 查询美股资格、排名、行情（含区间）�
 > 协调者 Claude；执行 Codex，2026-10-22。用户原话：“之前不是指定的 a2q 吗？”“这个东西的用户可能就是你，或者说是 Gemini。”
 > 本次查询修复，协调者 Claude，2026-10-22。用户原话：“你自己的问题你直接让他改吧。。。。赶紧的”。
 
-`a2q` 只读 daily-candidates 当前 release 的每日发布文件、数据湖、年度宽表和 PostgreSQL，不写状态，不联网。
+`a2q` 默认只读 daily-candidates 当前 release 的每日发布文件、数据湖、年度宽表和 PostgreSQL，不写状态，不联网。仅在 `--decision-context`、`--binance-board`、`--tape` 显式加 `--live` 时，才会自动调用长桥和币安公开只读接口抓取实时报价、分钟线与盘口（内置重试，无需手写 curl 或临时文件），仍不写库、不下单。
 
 ## 查个股
 
@@ -144,7 +144,15 @@ a2q MRVL --similar --state asset_change_pct=-3.2 --state qqq_change_pct=-1 --jso
 
 ## 币安美股合约开单算账卡
 
-用户在币安交易美股永续合约（逐仓，可多可空），开单前用 `--brief` 出一屏卡。币安行情由调用方用公开接口抓好后喂进来，`a2q` 本身不联网：
+用户在币安交易美股永续合约（逐仓，可多可空），开单前用 `--brief` 出一屏卡。盘中直接加 `--live` 一条命令自动抓取币安标价/24h/资金费/20 档盘口与长桥现价/1 分钟线（含 `QQQ`，内置重试，不用手写 `curl` 或临时文件）：
+
+```bash
+a2q CRWV --decision-context --brief --live --direction long \
+  --stop-price 47 --target-price 56 --risk-usd 40 --account-usd 1000 \
+  --leverage 5 --maint-margin-rate 0.01 --funding-periods 3
+```
+
+离线模式或历史回放（`--at` 禁止与 `--live` 同用）仍支持调用方手动喂文件：
 
 ```bash
 B=https://fapi.binance.com/fapi/v1
@@ -157,18 +165,28 @@ a2q CRWV --decision-context --brief --direction long \
 ```
 
 - 只允许单标的。`--risk-usd` 必须配 `--stop-price`。入场价依次取 `--entry-price`、币安最新价、美股决策价，卡上会注明来源。
-- 卡上给出：张数（按合约步长向下取整）、名义、保证金、止损亏损、费滑占风险、保本价、净 R、强平价、资金费、基差、大盘 15/30/60 分钟走势。全部是连续量，没有买卖开关。止损落在强平价之外时只陈述事实。
+- 卡上给出：张数（按合约步长向下取整）、名义、保证金、止损亏损、费滑占风险、保本价、净 R、强平价、资金费、基差、大盘 15/30/60 分钟走势与 `QQQ 5m效率`、个股 `近3日`（`ret3`）和 `走势效率`（5 分钟单边效率 `|close-open| / sum(|5m diff|)`，不要求当天每根 1m 齐全）。全部是连续量，没有买卖开关。止损落在强平价之外时只陈述事实。
 - 强平价只在同时给了 `--leverage` 和 `--maint-margin-rate` 时计算。维持保证金率由用户在币安档位表里查好后传入，不要编。卡上另给一个零维持保证金外边界：真实强平价一定在它和入场价之间。
 - 手续费默认 5bps、滑点默认 2bps，都没有校准过，用户知道自己的真实费率时用 `--fee-bps`、`--slippage-bps` 覆盖。资金费按最近一期费率外推，费率每期都会变。
 - 每个量都标了数据时间。币安 7×24 交易，美股会休市，湖里的日线也可能落后（ATR 一行标的是日线入库时间）。读卡时先看时间，再看数值。
-- 大盘短周期需要喂 `--kline QQQ=...` 的分钟线，否则写进缺项。`curl` 偶尔返回空内容，报 `Expecting value` 时重抓一次。
-- 回放历史时点时加 `--at`，晚于该时点的币安数据会被拒绝。去掉 `--brief`、加 `--json` 可以拿到全部字段（`risk_plan`、`venue`、`intraday_context`）。
-- 盘中开单前，再喂一份长桥一分钟线 `--kline TSLA=<(longbridge kline TSLA.US --period 1m --count 400 --format json)`，QQQ 也照样喂一份（`--kline QQQ=…`）。卡上会多出这些量：距成交均价 VWAP（有 turnover 时按成交额/成交量算）、距日高日低和前 15 分钟高低（单位都是 ATR）、对 QQQ 的 5 分钟 Beta（会注明用了几对）、当日 5 分钟量比，以及一行「关键位」：昨高、昨低、昨收、5 日高低、MA20、MA50，按离现价远近排序。「事件/期权」一行列出 IV30、UW IV、偏度、净 GEX，带各自的历史分位。期权观测常常落后好几天，先看每项后面标的时间。
-- 想用真实盘口估滑点，就多喂一份盘口文件 `--binance-depth <(curl -s "$B/depth?symbol=CRWVUSDT&limit=20")`。这时入场滑点按同侧逐档吃单估算，止损离场按对侧估算，再用估出的滑点重算张数。不能和 `--slippage-bps` 同时给。前 20 档吃不满的那一侧会退回 2bps，`venue.slippage_basis` 里写明原因。卡上「盘口」一行列出价差、买卖前 3/5 档的美元深度和两侧滑点。离场滑点用的是下单这一刻的盘口，止损真被触发时盘口可能薄得多。美股夜盘时，币安卖方前几档常常只有几百美元。
+- `--live` 下自动补齐 `--kline`（个股 + `QQQ`）和 `--binance-depth`（未传 `--slippage-bps` 时）；手动喂入时若缺 `--kline QQQ=...`，短周期大盘走势会写进缺项。
+- 回放历史时点时加 `--at`，晚于该时点的币安数据会被拒绝。历史分钟线自动拼接 `us_equity.schwab_minute_1m`（截至 2026-11-19）和 `us_equity.alpaca_minute_5m`（2026-11-20 起）。去掉 `--brief`、加 `--json` 可以拿到全部字段（`risk_plan`、`venue`、`intraday_context`）。
+- 盘中喂入长桥 1 分钟线后（`--live` 自动完成，或手动 `--kline TSLA=<(longbridge kline TSLA.US --period 1m --count 400 --format json)`），卡上会多出：距成交均价 VWAP（有 turnover 时按成交额/成交量算）、距日高日低和前 15 分钟高低（单位都是 ATR）、对 QQQ 的 5 分钟 Beta（注明用了几对）、当日 5 分钟量比，以及一行「关键位」：昨高、昨低、昨收、5 日高低、MA20、MA50，按离现价远近排序。「事件/期权」一行列出 IV30、UW IV、偏度、净 GEX，带各自的历史分位。期权观测常常落后好几天，先看每项后面标的时间。
+- 盘口滑点：`--live`（未传 `--slippage-bps` 时）会自动拉取币安 20 档盘口；手动模式可加 `--binance-depth <(curl -s "$B/depth?symbol=CRWVUSDT&limit=20")`。入场滑点按同侧逐档吃单估算，止损离场按对侧估算，再用估出的滑点重算张数。不能和 `--slippage-bps` 同时给。前 20 档吃不满的那一侧会退回 2bps，`venue.slippage_basis` 里写明原因。卡上「盘口」一行列出价差、买卖前 3/5 档的美元深度和两侧滑点。离场滑点用的是下单这一刻的盘口，止损真被触发时盘口可能薄得多。美股夜盘时，币安卖方前几档常常只有几百美元。
 
 ## 币安美股合约雷达
 
-开盘前或盘中先看一屏：大盘温度、币安 186 只美股合约里正股的强弱排序、杠杆和反向 ETF 跟 QQQ 的关系、短空研究榜。不传代码：
+开盘前或盘中先看一屏：大盘温度（含 `QQQ 5m效率`）、币安美股合约里正股的强弱排序、杠杆和反向 ETF 跟 QQQ 的关系、短空研究榜。盘中直接 `--live`，既可看全市场，也可传自选代码列表只盯子集（同时保留全市场名次/分位，并自动补拉自选票与 QQQ 的 1m 分钟线算 VWAP 与 5m 效率）：
+
+```bash
+# 自选子集实时盘中雷达（带近3日、距VWAP、5m效率、相对QQQ）
+a2q CRWV NBIS CBRS AAOI SNDK COHR WDC AMD --binance-board --live --board-sort vs_qqq_intraday_pct
+
+# 全市场实时雷达
+a2q --binance-board --live --board-sort relative_trend21 --board-limit 15
+```
+
+离线模式（或历史 `--date` 回看，禁止带 `--live` 和实时报价）仍支持手动传全量接口文件：
 
 ```bash
 B=https://fapi.binance.com/fapi/v1
@@ -179,13 +197,56 @@ a2q --binance-board --board-sort relative_trend21 --board-limit 15 \
   --binance-quote /srv/qrant-runs/tmp/bn_fundingInfo.json
 ```
 
-- 三份全量接口文件都是可选的；不给就只出湖内日线的量。全量接口要先存成文件（几百 KB，管道偶尔写断），用完删掉。不能和 `--decision-context` 同用；`--date` 回看历史时不能带币安报价。
-- 排序键可选 `relative_trend21`（默认，21 日收益减 QQQ）、`trend21`、`momentum12_1`、`ma20_ratio`、`high252_ratio`、`dollar_volume20`。默认排序只决定显示顺序，没校准过，不是总分。正股列出前 N 和后 5，并给出在 147 只正股里的百分位。
+- 传代码时进入自选子集模式：在全市场算完名次与分位后，只展示自选里的合约，不在币安合约池里的美股（例如 `ANT`、`TEAM`）会在卡尾「非币安合约（已跳过）」列出（要盯非合约美股请用 `--tape --live`）。
+- 排序键可选 `relative_trend21`（默认，21 日收益减 QQQ）、`trend21`、`momentum12_1`、`ma20_ratio`、`high252_ratio`、`dollar_volume20`；带 `--live` 或 `--longbridge-quote` 时还可用 `vs_qqq_intraday_pct`、`vs_prev_close_pct`、`gap_over_atr20`、`vs_open_pct`。默认排序只决定显示顺序，没校准过，不是总分。全市场模式列出前 N 和后 5，并给出在正股池里的百分位。
+- 表里新增防台风列：`近3日`（近 3 个交易日累计涨跌 `ret3`）、`距VWAP`、`5m效率`（5 分钟单边效率）；卡头大盘行附 `QQQ 5m效率`。
 - ETF 单独一张表，按对 QQQ 的 60 日 beta 从高到低排，beta 本身就显出方向和倍数（TQQQ 约 +3、SQQQ 约 −3）。
 - 上市不足 252 日的票，离高点和 12-1 动量为空，标「历史不足 252 日」；湖里没有日线的合约列在卡尾。
 - 卡尾会列出币安指数价与美股收盘偏离超过 50% 的合约：合约清单按代码同名匹配，单位或标的可能对不上（11-24 实测 STXXUSDT、SNDKUSDT），用这些票前先到币安核对标的。
-- 美股日线、大盘、空头榜、VIX、合约清单、币安报价各有各的时间，卡尾一行全列出来。嘉信认证过期时湖里的日线会停在旧日期，「币安相对美股收盘」就是跨了好几天的涨跌。
-- 盘中或夜盘想看当下的强弱，再喂一份长桥批量报价：`longbridge quote $(…186 只代码加 .US，再加 QQQ.US…) --format json > lb.json`，然后加 `--longbridge-quote lb.json`。表里会多出较昨收、缺口/ATR20、相对 QQQ（盘中，同一时段相减）、离日高/日低这几列。排序键可以用 `vs_qqq_intraday_pct`、`vs_prev_close_pct`、`gap_over_atr20`、`vs_open_pct`，这四个都需要长桥报价。较开盘和离日高低只在常规盘有值。开盘价和日高低只取长桥的美股报价，币安的 `openPrice` 是滚动 24 小时的，不能拿来用。最新成交不在当前时段的票（比如夜盘时段里还停在盘后的票），相对 QQQ 留空，卡尾会逐只列出。长桥报价不能和 `--date` 同时用。
+- 美股日线、大盘、空头榜、VIX、合约清单、币安报价各有各的时间，卡尾一行全列出来。
+- 开盘价和日高低只取长桥的美股报价，币安的 `openPrice` 是滚动 24 小时的，不能拿来用。最新成交不在当前时段的票（比如夜盘时段里还停在盘后的票），相对 QQQ 留空，卡尾会逐只列出。长桥报价和 `--live` 不能与 `--date` 同时用。
+
+## 盘中一屏盯盘（`--tape`）
+
+盯一组不限于币安合约的美股（含 `ANT`、`TEAM`、`CEG` 等非币安合约或新上市股票）时，一条命令自动带上 `QQQ` 和 `UVXY` 作为大盘/波动锚点，一屏列出实时涨跌、跳空、同盘相对 QQQ、距 VWAP、5m 单边效率、`近3日` 和距日高低：
+
+```bash
+a2q CRWV NBIS ANT TEAM CEG --tape --live
+a2q CRWV NBIS ANT --tape --live --json
+```
+
+- 自动在表首加入 `QQQ` 和 `UVXY` 锚点，卡头给出 `QQQ` 涨跌/5m 单边效率与 `UVXY` 涨跌；无需手动重复写 `QQQ UVXY`。
+- `近3日` 优先读数据湖已收盘日线；若标的尚未入湖（如新 IPO 的 `ANT`），`--live` 会自动调用长桥日 K 回退计算并标注来源。
+- 盘中 VWAP 和 5m 单边效率仅使用当前交易日（常规盘）的 1 分钟 K 线；非常规盘时段只显示现价和较昨收，不伪造盘中开盘/VWAP。
+
+## 因子与条件回测研究（`--study`）
+
+验证“某条件触发后多只股票各自怎么走”（例如 QQQ 顺风/逆风 × 高开 >= 1.5% 的当日 O→C 胜率、均收益、MFE/MAE）或查单因子分位与 Rank IC，直接用 `--study`，默认输出 Markdown 表格，加 `--json` 输出结构化 JSON：
+
+```bash
+# 多标的当日 O→C 条件对照（horizon=0，按标的拆分胜率/均值/MFE/MAE/超额）
+a2q CRWV NBIS COHR WDC AAOI SNDK --study --granularity daily \
+  --start 2026-06-01 --date 2026-11-30 \
+  --where 'gap_fraction >= 0.015 and benchmark_open_return > 0' --horizon 0
+
+# 单因子分位与 Rank IC 研究（默认向前 N 日收盘到收盘）
+a2q CRWV NBIS --study --granularity daily \
+  --start 2026-06-01 --date 2026-11-30 --factor gap_atr --horizon 1
+
+# 盘中分钟粒度条件研究（需传纽约时刻 --at-time HH:MM，自动拼接嘉信 1m 历史与 Alpaca 5m 池）
+a2q CRWV NBIS TEAM CEG --study --granularity intraday --at-time 10:00 \
+  --start 2026-11-18 --date 2026-11-30 \
+  --where 'change > 0' --horizon 60
+```
+
+- `--where` 与 `--factor` 二选一；`--granularity` 可选 `daily`（默认）或 `intraday`（必须配纽约时刻 `--at-time HH:MM`）；`--benchmark` 默认 `QQQ`。
+- **日线当日 O→C（`--horizon 0`）**：`daily` 模式下 `--horizon 0` 计算当日开盘到收盘收益 `open_return`、当日最大顺风 `high/open - 1`（MFE）、最大逆风 `low/open - 1`（MAE），以及相对基准当日 O→C 的超额收益；`--horizon N`（N >= 1）计算收盘到随后 N 日收盘路径。`intraday` 模式下 `--horizon` 为分钟数（需 > 0；涉及 Alpaca 5 分钟线日期时需为 5 的倍数，如 15/30/60）。
+- `--where` 常用列：
+  - 日线跳空与顺风过滤：`gap_fraction`（今开/昨收 − 1）、`gap_atr`、`ret3`（截至昨收的近 3 日累计收益）、`open_return`、`change`、`benchmark_change`（基准日涨跌）、`benchmark_open_return`（基准当日 O→C）、`benchmark_gap`（基准跳空）
+  - 位置与量能：`day_pos`、`prev_high_atr`、`prev_low_atr`、`high252_atr`、`intraday_efficiency`、`vol_ratio`、`rv20`、`trend21`、`ma20_atr`、`ma50_atr`
+  - 盘中观察点（`intraday` 模式）：`change`（截至观察时刻相对昨收）、`gap_fraction`、`day_pos`、`intraday_efficiency`、`prev_high_atr`、`prev_low_atr`、`vol_ratio`、`beta_qqq` 等
+- 输出包含：满足条件样本汇总 vs 互补样本（未满足条件）对照（含 `n`、`dates`、`win_rate`、均值、中位数、P10/P90、MFE/MAE、超额）、**分标的对比表**（`by_symbol`）、以及按年稳定性统计。
+- 分钟线底层会自动拼接 `us_equity.schwab_minute_1m`（截至 2026-11-19）和 `us_equity.alpaca_minute_5m`（2026-11-20 起，覆盖 22 只核心/自选标的）；缺分钟线的日期或标的会按实显示样本数，不静默填零。
 
 ## a2q 查不到时
 
@@ -205,6 +266,9 @@ for table in current_dataset("us_equity.uw_iv_rank").iter_tables(columns=[...]):
 ```
 
 - 运行：临时查询用 a2q 背后的只读生产环境 `$(dirname $(readlink -f ~/.local/bin/a2q))/python`。本地旧 checkout 可能没有 `symbol_rows`；系统 `python3` 没有 pandas。
-- 常用数据集：个股日线 `us_equity.daily_1d_consolidated`；ETF/指数日线 `us_equity.etf_daily_1d`（未复权，复权乘 `provider_adj_close / close`）；期权日指标 `us_equity.schwab_option_metrics_1d`；期权链 `us_equity.schwab_option_chains`（10-12 起）；分钟线 `us_equity.schwab_minute_1m`（10-08 起）；IV 排名 `us_equity.uw_iv_rank`；财报日历 `us_equity.nasdaq_earnings_calendar`。全部名字：`ls /srv/qrant-data/datasets/us_equity/`，前面加 `us_equity.`。
+- 常用数据集：
+  - 个股日线 `us_equity.daily_1d_consolidated` 与 ETF/指数日线 `us_equity.etf_daily_1d`：**两者均存未复权原始价**，计算历史复权价必须乘 `provider_adj_close / close`（仅 `a2q --price` 和内部因子层已自动复权）；2026-10-03 后新上市标的（如 `ANT`）在 `us_equity.instruments` 刷新前尚未入湖。
+  - 分钟线：主线为 `us_equity.alpaca_minute_5m`（SIP 5 分钟 K，覆盖 22 只核心/自选标的，工作日定时更新）；`us_equity.schwab_minute_1m` 为嘉信历史归档（2026-10-08 至 2026-11-19，已停续签不再更新）；代码里 `merged_minute_frame` 会自动按日拼接两份数据。
+  - 期权日指标 `us_equity.schwab_option_metrics_1d`；期权链 `us_equity.schwab_option_chains`（10-12 起）；IV 排名 `us_equity.uw_iv_rank`；财报日历 `us_equity.nasdaq_earnings_calendar`。全部名字：`ls /srv/qrant-data/datasets/us_equity/`，前面加 `us_equity.`。
 - 可见时点看 `known_at` 或数据集自带的来源时钟，不看 `session_date`。
-- 盘中现价湖里没有：`longbridge quote SOXL.US`；日 K `longbridge kline SOXL.US --period day --count 5 --format json`。
+- 盘中实时盯盘优先用 `a2q <SYM...> --tape --live`；单独抓行情可用 `longbridge quote SOXL.US` 或 `longbridge kline SOXL.US --period day --count 5 --format json`。
