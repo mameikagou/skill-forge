@@ -1,6 +1,6 @@
 ---
 name: a2q
-description: 用本机 a2q 查询美股资格、排名、行情（含区间）、期权、财报、新闻、卡片、持仓与交易、币安美股合约开单/雷达、盘中一屏盯盘（--tape）及条件/因子回测（--study）；a2q 查不到时怎么读数据湖，并在「缺口登记」记一笔留待开发。查数、分析候选、盘中盯盘、复盘交易时使用；不用于下单。
+description: 用本机 a2q 做量化计算与历史回测（美股资格、排名、行情含区间、期权、财报、卡片、持仓与交易、币安美股合约开单/全市场雷达、盘中一屏盯盘 --tape、条件/因子回测 --study）；实时新闻与日历走 longbridge CLI 与两行 curl 补盲。a2q 查不到时怎么读数据湖，并在「缺口登记」记一笔留待开发。查数、分析候选、盘中盯盘、复盘交易时使用；不用于下单。
 ---
 
 # a2q 只读查询
@@ -9,6 +9,25 @@ description: 用本机 a2q 查询美股资格、排名、行情（含区间）�
 > 本次查询修复，协调者 Claude，2026-10-22。用户原话：“你自己的问题你直接让他改吧。。。。赶紧的”。
 
 `a2q` 默认只读 daily-candidates 当前 release 的每日发布文件、数据湖、年度宽表和 PostgreSQL，不写状态，不联网。仅在 `--decision-context`、`--binance-board`、`--tape` 显式加 `--live` 时，才会自动调用长桥和币安公开只读接口抓取实时报价、分钟线与盘口（内置重试，无需手写 curl 或临时文件），仍不写库、不下单。
+
+**分工原则**：要参与计算、要留历史的数据走 `a2q`；只给 AI 读的实时文字（快讯、宏观日历、财报日历、SEC 公告）走 `longbridge` CLI、下面两行 `curl` 或 `web search`，不再把实时新闻/日历塞进 `a2q`。
+
+## 实时日历与突发快讯（不走 a2q）
+
+- **数字宏观数据 / 休市日 / 财报日历 / 单票快讯与 SEC 公告**：直接用 `longbridge` CLI（1 秒直出）：
+  - `longbridge finance-calendar closed --market US`
+  - `longbridge finance-calendar macrodata --market US --star 3 --start YYYY-MM-DD --end YYYY-MM-DD --format json`
+  - `longbridge finance-calendar report --market US --filter watchlist --format json`
+  - `longbridge news <SYM>.US --format json` / `longbridge news search "关键词" --format json` / `longbridge capital <SYM>.US --format json` / `longbridge filing <SYM>.US --format json`
+- **补长桥 2 个盲区（两行现成 curl，零维护代码）**：
+  1. **非数字日程**（听证会、官员讲话、政治日程，长桥宏观日历没有）+ 已公布实值：
+     ```bash
+     st=$(TZ=America/New_York date -d "$(TZ=America/New_York date +%F)" +%s); curl -s --max-time 8 "https://api-one-wscn.awtmt.com/apiv1/finance/macrodatas?start=$st&end=$((st+86400))" | jq -r '.data.items[]|select(.country=="美国" and .importance>=3)|"\(.public_date|strftime("%H:%M"))Z imp\(.importance) \(.title) 实\(.actual) 预\(.forecast) 前\(.previous)"'
+     ```
+  2. **全市场未知突发流**（Bloomberg/Reuters/WSJ/DeItaone 等，不靠先猜关键词）：
+     ```bash
+     curl -s --max-time 8 'https://news.treeofalpha.com/api/news?limit=500' | jq -r '.[]|select(.repeatOf==null and (.source=="Terminal" or ((.title//"")|test("^(BLOOMBERG|REUTERS|WSJ|DOW JONES|MT NEWSWIRES|FT|CNBC|BARRONS|THE INFORMATION):|\\(@(business|reuters|wsj|cnbc|financialjuice|deitaone|deltaone|FirstSquawk|LiveSquawk|unusual_whales)\\)";"i"))))|"\((.time/1000)|strftime("%m-%d %H:%M"))Z \((.title//.body//"")|gsub("[\\r\\n]+";" "))"' | head -n 40
+     ```
 
 ## 查个股
 
@@ -49,13 +68,12 @@ a2q ZS --insider --short --options --transcript --news --days 10 --json
 
 ```bash
 a2q --cards --date 2026-10-20 --json
-a2q --market-news --regime --date 2026-10-20 --json
+a2q --regime --date 2026-10-20 --json
 a2q --portfolio --json
 a2q --actions --slots 10 --date 2026-10-22 --json
 ```
 
 - `cards`：当天已发量化卡和 Gemini 卡的原文。人读输出按标题、发送时间、来源和正文 Markdown 展开，`card_json` 仅在 JSON 输出中出现。
-- `market-news`：当天盘前新闻的原始标题、股票代码、重要程度、时间和正文；传代码时只显示这些股票的新闻。
 - `regime`：当天大盘 ETF、细分板块和静水状态，以及小盘、中盘的 `新仓许可`。小盘要求 IWO 收盘不低于 200 日线，中盘不限；收盘和均线只读回测使用的宽表，分别列出价格日期、数值和理由。大盘状态缺失仍可查看这两档许可。
 - `portfolio`：按渠道、券商、代码和方向汇总全部已入账股票买卖的净数量，以及近 30 天流水；传代码时过滤。净持仓单列，数量为零表示已平仓，某笔数量缺失时保留未确认。每笔流水单独标出平仓状态，备注保持交易当时原文，当前持有情况看净数量。成交配对复用数据库已有 `journal_rounds`，不另算交易盈亏。
 - `actions`：今晚按系统做什么。使用已发布排名，列出每档按名次补位的新买候选、资格和市场拦截原因，以及本地嘉信持仓逐只的持有、卖出或未确认结论。
@@ -72,7 +90,7 @@ a2q --actions --slots 10 --date 2026-10-22 --json
 
 排名、日线和期权按已收盘交易日检查，落后超过 1 个交易日就标为已旧；查询历史日线时相对指定日期检查。其余来源沿自然日门槛：Nasdaq 财报 7 天、长桥预期 3 天、内部人 7 天、FINRA 空头 35 天、电话会 180 天、SeekingAlpha 3 天。
 
-支持 `--date` 的块为 `qualification`、`rank`、`price`、`cards`、`market-news`、`regime`、`event`、`similar`。排名读取指定当日发布的本地包或数据湖已发卡片保存的原始候选快照，来源见 `publication_source`；两处都缺失时明确没有数据。历史名单按当时实际保存的覆盖返回，日线截到指定日期。`earnings`、`consensus`、`insider`、`short`、`options`、`transcript`、`news`、`portfolio` 只支持当前查询，传 `--date` 会报错。历史日线来自当前已发布数据集，原入库时间仍看 `source_known_at`。
+支持 `--date` 的块为 `qualification`、`rank`、`price`、`cards`、`regime`、`event`、`similar`。排名读取指定当日发布的本地包或数据湖已发卡片保存的原始候选快照，来源见 `publication_source`；两处都缺失时明确没有数据。历史名单按当时实际保存的覆盖返回，日线截到指定日期。`earnings`、`consensus`、`insider`、`short`、`options`、`transcript`、`news`、`portfolio` 只支持当前查询，传 `--date` 会报错。历史日线来自当前已发布数据集，原入库时间仍看 `source_known_at`。
 
 - `qualification`：已有年度宽表中的最近交易日；财务数据另看 `financial_data_as_of` 和 `financial_known_at`。
 - `rank`：每日候选发布日。
@@ -176,13 +194,11 @@ a2q CRWV --decision-context --brief --direction long \
 
 ## 币安美股合约雷达
 
-开盘前或盘中先看一屏：大盘温度（含 `QQQ 5m效率`）、币安美股合约里正股的强弱排序、杠杆和反向 ETF 跟 QQQ 的关系、短空研究榜。盘中直接 `--live`，既可看全市场，也可传自选代码列表只盯子集（同时保留全市场名次/分位，并自动补拉自选票与 QQQ 的 1m 分钟线算 VWAP 与 5m 效率）：
+开盘前或盘中扫全市场 186 只币安美股合约：大盘温度（含 `QQQ 5m效率`）、正股强弱排序、杠杆和反向 ETF 跟 QQQ 的关系、短空研究榜。只盯几只关注股时请直接用 `--tape --live`，不要用 `--binance-board` 过滤子集：
 
 ```bash
-# 自选子集实时盘中雷达（带近3日、距VWAP、5m效率、相对QQQ）
-a2q CRWV NBIS CBRS AAOI SNDK COHR WDC AMD --binance-board --live --board-sort vs_qqq_intraday_pct
-
-# 全市场实时雷达
+# 全市场实时雷达（自动拉币安报价、长桥美股报价和 QQQ 1m 线）
+a2q --binance-board --live --board-sort vs_qqq_intraday_pct --board-limit 15
 a2q --binance-board --live --board-sort relative_trend21 --board-limit 15
 ```
 
@@ -197,9 +213,8 @@ a2q --binance-board --board-sort relative_trend21 --board-limit 15 \
   --binance-quote /srv/qrant-runs/tmp/bn_fundingInfo.json
 ```
 
-- 传代码时进入自选子集模式：在全市场算完名次与分位后，只展示自选里的合约，不在币安合约池里的美股（例如 `ANT`、`TEAM`）会在卡尾「非币安合约（已跳过）」列出（要盯非合约美股请用 `--tape --live`）。
-- 排序键可选 `relative_trend21`（默认，21 日收益减 QQQ）、`trend21`、`momentum12_1`、`ma20_ratio`、`high252_ratio`、`dollar_volume20`；带 `--live` 或 `--longbridge-quote` 时还可用 `vs_qqq_intraday_pct`、`vs_prev_close_pct`、`gap_over_atr20`、`vs_open_pct`。默认排序只决定显示顺序，没校准过，不是总分。全市场模式列出前 N 和后 5，并给出在正股池里的百分位。
-- 表里新增防台风列：`近3日`（近 3 个交易日累计涨跌 `ret3`）、`距VWAP`、`5m效率`（5 分钟单边效率）；卡头大盘行附 `QQQ 5m效率`。
+- 排序键可选 `relative_trend21`（默认，21 日收益减 QQQ）、`trend21`、`ret3`（近 3 日累计涨跌）、`momentum12_1`、`ma20_ratio`、`high252_ratio`、`dollar_volume20`；带 `--live` 或 `--longbridge-quote` 时还可用 `vs_qqq_intraday_pct`、`vs_prev_close_pct`、`gap_over_atr20`、`vs_open_pct`。默认排序只决定显示顺序，没校准过，不是总分。列出前 N 和后 5，并给出在正股池里的百分位。
+- 表里新增 `近3日`（`ret3`），卡头大盘行附 `QQQ 5m效率`（手动传入个股 `--kline` 时也会附带 `距VWAP` 与 `5m效率`）。
 - ETF 单独一张表，按对 QQQ 的 60 日 beta 从高到低排，beta 本身就显出方向和倍数（TQQQ 约 +3、SQQQ 约 −3）。
 - 上市不足 252 日的票，离高点和 12-1 动量为空，标「历史不足 252 日」；湖里没有日线的合约列在卡尾。
 - 卡尾会列出币安指数价与美股收盘偏离超过 50% 的合约：合约清单按代码同名匹配，单位或标的可能对不上（11-24 实测 STXXUSDT、SNDKUSDT），用这些票前先到币安核对标的。
@@ -217,7 +232,7 @@ a2q CRWV NBIS ANT --tape --live --json
 
 - 自动在表首加入 `QQQ` 和 `UVXY` 锚点，卡头给出 `QQQ` 涨跌/5m 单边效率与 `UVXY` 涨跌；无需手动重复写 `QQQ UVXY`。
 - `近3日` 优先读数据湖已收盘日线；若标的尚未入湖（如新 IPO 的 `ANT`），`--live` 会自动调用长桥日 K 回退计算并标注来源。
-- 盘中 VWAP 和 5m 单边效率仅使用当前交易日（常规盘）的 1 分钟 K 线；非常规盘时段只显示现价和较昨收，不伪造盘中开盘/VWAP。
+- 盘中 VWAP 和 5m 单边效率仅使用当前交易日（常规盘）的 1 分钟 K 线；盘前/盘后/夜盘时段直接展示该时段的最高/最低价和距高回撤（表头相应标为「盘前高/盘前低」等），不伪造常规盘开盘/VWAP。
 
 ## 因子与条件回测研究（`--study`）
 
