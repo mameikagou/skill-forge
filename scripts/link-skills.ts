@@ -146,18 +146,27 @@ for (const harnessDir of HARNESS_DIRS) {
 }
 
 /**
- * Codex 全局提示词：仓库 agents/AGENTS.md 是唯一来源。
+ * 全局提示词：仓库 agents/AGENTS.md 是唯一来源。
+ * - Pi（~/.pi/agent/AGENTS.md）：软链到它。
  * - Windows CODEX_HOME（Codex App）：AGENTS.md 软链到它。
  * - WSL ~/.codex：Multica 给每个任务新建 codex-home，只复制 config.toml、不复制 AGENTS.md，
  *   所以把内容写进 config.toml 顶部的 developer_instructions，不再放 AGENTS.md，免得直接开 Codex 时读两遍。
  */
 const CODEX_AGENTS_SRC = join(ROOT, "agents/AGENTS.md");
+const PI_AGENT_DIR = join(homedir(), ".pi/agent");
 const WINDOWS_CODEX_HOME = "/mnt/c/Users/admin/.codex";
 const WSL_CODEX_CONFIG = join(homedir(), ".codex/config.toml");
 const BLOCK_BEGIN = "# BEGIN skill-forge developer_instructions (generated from agents/AGENTS.md)";
 // 按前缀找旧块：源文件改过名时，旧块的 BEGIN 行写的是旧文件名
 const BLOCK_BEGIN_PREFIX = "# BEGIN skill-forge developer_instructions";
 const BLOCK_END = "# END skill-forge developer_instructions";
+
+if (existsSync(PI_AGENT_DIR)) {
+  const dst = join(PI_AGENT_DIR, "AGENTS.md");
+  const result = placeFile(CODEX_AGENTS_SRC, dst);
+  console.log(`${homedirRelative(dst)}: ${result === "unchanged" ? "up to date" : "linked"}`);
+  if (result !== "unchanged") totalChanged++;
+}
 
 if (existsSync(WINDOWS_CODEX_HOME)) {
   const dst = join(WINDOWS_CODEX_HOME, "AGENTS.md");
