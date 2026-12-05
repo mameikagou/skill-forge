@@ -32,7 +32,7 @@ Write the following content to `$HOME/.claude/skills/a2q/SKILL.md`:
 ```
 ---
 name: a2q
-description: 用本机 a2q 做量化计算与历史回测（美股资格、排名、行情含区间、期权、财报、卡片、持仓与交易、币安美股合约开单/全市场雷达、盘中一屏盯盘 --tape、条件/因子回测 --study）；实时新闻与日历走 longbridge CLI 与两行 curl 补盲。a2q 查不到时怎么读数据湖，并在「缺口登记」记一笔留待开发。查数、分析候选、盘中盯盘、复盘交易时使用；不用于下单。
+description: 用本机 a2q 做量化计算与历史回测（美股资格、排名、行情含区间、期权、财报、卡片、持仓与交易、币安美股合约开单/全市场雷达、盘中一屏盯盘 --tape、加密永续实时盘面 --crypto --live、条件/因子回测 --study）；实时新闻与日历走 longbridge CLI 与两行 curl 补盲。a2q 查不到时怎么读数据湖，并在「缺口登记」记一笔留待开发。查数、分析候选、盘中盯盘、复盘交易时使用；不用于下单。
 ---
 
 # a2q 只读查询
@@ -40,7 +40,7 @@ description: 用本机 a2q 做量化计算与历史回测（美股资格、排�
 > 协调者 Claude；执行 Codex，2026-10-22。用户原话：“之前不是指定的 a2q 吗？”“这个东西的用户可能就是你，或者说是 Gemini。”
 > 本次查询修复，协调者 Claude，2026-10-22。用户原话：“你自己的问题你直接让他改吧。。。。赶紧的”。
 
-`a2q` 默认只读 daily-candidates 当前 release 的每日发布文件、数据湖、年度宽表和 PostgreSQL，不写状态，不联网。仅在 `--decision-context`、`--binance-board`、`--tape` 显式加 `--live` 时，才会自动调用长桥和币安公开只读接口抓取实时报价、分钟线与盘口（内置重试，无需手写 curl 或临时文件），仍不写库、不下单。
+`a2q` 默认只读 daily-candidates 当前 release 的每日发布文件、数据湖、年度宽表和 PostgreSQL，不写状态，不联网。仅在 `--decision-context`、`--binance-board`、`--tape` 或 `--crypto` 显式加 `--live` 时，才会自动调用长桥和币安公开只读接口抓取实时报价、分钟线与盘口（内置重试，无需手写 curl 或临时文件），仍不写库、不下单。
 
 **分工原则**：要参与计算、要留历史的数据走 `a2q`；只给 AI 读的实时文字（快讯、宏观日历、财报日历、SEC 公告）走 `longbridge` CLI、下面两行 `curl` 或 `web search`，不再把实时新闻/日历塞进 `a2q`。
 
@@ -266,6 +266,23 @@ a2q CRWV NBIS ANT --tape --live --json
 - `近3日` 优先读数据湖已收盘日线；若标的尚未入湖（如新 IPO 的 `ANT`），`--live` 会自动调用长桥日 K 回退计算并标注来源。
 - 盘中 VWAP 和 5m 单边效率仅使用当前交易日（常规盘）的 1 分钟 K 线；盘前/盘后/夜盘时段直接展示该时段的最高/最低价和距高回撤（表头相应标为「盘前高/盘前低」等），不伪造常规盘开盘/VWAP。
 
+## 加密永续实时盘面（`--crypto --live`）
+
+```bash
+# 默认查 BTCUSDT 和 ETHUSDT
+a2q --crypto --live
+# 币种写在 --crypto 后，可省略 USDT 后缀
+a2q --crypto BTC ETH SOL --live
+# 同屏先看美股，再看默认的 BTC 和 ETH
+a2q IBIT MSTR COIN QQQ --tape --live --crypto
+```
+
+加密块从币安 USD-M 公开接口实时取数，无需 API Key。可看报价与基差、涨跌、资金费率、未平仓量和多空比，加 `--json` 可取结构化结果。核对 BTCUSDT 最近 24 根 4 小时原始 K 线时用：
+
+```bash
+curl -s 'https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=4h&limit=24'
+```
+
 ## 因子与条件回测研究（`--study`）
 
 验证“某条件触发后多只股票各自怎么走”（例如 QQQ 顺风/逆风 × 高开 >= 1.5% 的当日 O→C 胜率、均收益、MFE/MAE）或查单因子分位与 Rank IC，直接用 `--study`，默认输出 Markdown 表格，加 `--json` 输出结构化 JSON：
@@ -340,7 +357,7 @@ Read `$HOME/.claude/skills/a2q/SKILL.md` and confirm:
 Tell the user:
 "a2q installed successfully!
 - Location: ~/.claude/skills/a2q/
-- Trigger: 用本机 a2q 做量化计算与历史回测（美股资格、排名、行情含区间、期权、财报、卡片、持仓与交易、币安美股合约开单/全市场雷达、盘中一屏盯盘 --tape、条件/因子回测 --study）；实时新闻与日历走 longbridge CLI 与两
+- Trigger: 用本机 a2q 做量化计算与历史回测（美股资格、排名、行情含区间、期权、财报、卡片、持仓与交易、币安美股合约开单/全市场雷达、盘中一屏盯盘 --tape、加密永续实时盘面 --crypto --live、条件/因子回测 --study）；实
 - To uninstall: delete the ~/.claude/skills/a2q/ directory"
 
 ## Rollback
