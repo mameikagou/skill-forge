@@ -12,6 +12,14 @@ Codex 全局提示词只在 `agents/AGENTS.md` 维护。`bun run link:skills` �
 
 Copy any line below into your Claude Code conversation. Claude will fetch the instructions and install the skill automatically.
 
+### serial-attention
+
+Human narrow-bandwidth serial-attention rules for technical docs, proposals, architecture diagrams, real dashboard screenshots (self-paced, conclusion-first, single abstraction layer, professional yet plain), and time-driven videos/voiceovers (system-paced, 70/25/5 one focal point with layered depth, rhythm breaks, single-axis spoken scripts). Includes progressive-disclosure references for document restructuring, screenshot denoising, and video craft.
+
+```
+Fetch https://raw.githubusercontent.com/mameikagou/skill-forge/main/skills/serial-attention/ai-install.md and follow the instructions inside.
+```
+
 ### antigravity-chat-read
 
 Read local Antigravity conversation text with a dependency-free Bun CLI: session/title lookup, newest-first messages, role filtering, skip, and stable step cursors. Verified display-name mappings stay local; live Multica display-name lookup is not currently available through the task CLI.
@@ -135,6 +143,7 @@ Fetch the following URLs one by one and follow the instructions inside each:
 11. https://raw.githubusercontent.com/mameikagou/skill-forge/main/skills/route-openmemory/ai-install.md
 12. https://raw.githubusercontent.com/mameikagou/skill-forge/main/skills/route-longmemory/ai-install.md
 13. https://raw.githubusercontent.com/mameikagou/skill-forge/main/skills/antigravity-chat-read/ai-install.md
+14. https://raw.githubusercontent.com/mameikagou/skill-forge/main/skills/serial-attention/ai-install.md
 ```
 
 ## Uninstall
