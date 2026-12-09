@@ -14,7 +14,7 @@ Copy any line below into your Claude Code conversation. Claude will fetch the in
 
 ### serial-attention
 
-Human narrow-bandwidth serial-attention rules for technical docs, proposals, architecture diagrams, real dashboard screenshots (self-paced, conclusion-first, single abstraction layer, professional yet plain), and time-driven videos/voiceovers (system-paced, 70/25/5 one focal point with layered depth, rhythm breaks, single-axis spoken scripts). Includes progressive-disclosure references for document restructuring, screenshot denoising, and video craft.
+Human narrow-bandwidth serial-attention rules with thin core routing (`SKILL.md`) into two isolated subdirectories: `references/docs/` (writing, diagrams, screenshots, and review rubric for self-paced documents) and `references/video/` (authoring/SPEC guidance and measurable, anti-Goodhart verification for time-driven videos and voiceovers).
 
 ```
 Fetch https://raw.githubusercontent.com/mameikagou/skill-forge/main/skills/serial-attention/ai-install.md and follow the instructions inside.
